@@ -27,44 +27,28 @@ async function collectFiles(dirPath) {
     }
     throw error;
   }
-
   for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') {
-      continue;
-    }
+    if (['node_modules', 'dist', '.git'].includes(entry.name)) continue;
     const fullPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      const nested = await collectFiles(fullPath);
-      results.push(...nested);
-    } else if (entry.isFile() && SOURCE_EXTENSIONS.has(path.extname(entry.name))) {
-      results.push(fullPath);
-    }
+    if (entry.isDirectory()) results.push(...(await collectFiles(fullPath)));
+    else if (entry.isFile() && SOURCE_EXTENSIONS.has(path.extname(entry.name))) results.push(fullPath);
   }
   return results.sort();
 }
 
-async function main() {
-  const rootDir = parseRootArg(process.argv.slice(2));
+async function scanFiles(rootDir, violations) {
   const srcDir = path.join(rootDir, 'src');
-  const violations = [];
-
   const srcStat = await stat(srcDir).catch(() => null);
   if (!srcStat || !srcStat.isDirectory()) {
     console.error(`[check-zero-orm-imports] Missing src/ directory at ${srcDir}`);
     process.exit(1);
   }
-
   const files = [];
-  for (const dir of SCAN_DIRS) {
-    files.push(...(await collectFiles(path.join(rootDir, dir))));
-  }
-
+  for (const dir of SCAN_DIRS) files.push(...(await collectFiles(path.join(rootDir, dir))));
   for (const filePath of files) {
-    const content = await readFile(filePath, 'utf8');
-    const lines = content.split(/\r?\n/u);
+    const lines = (await readFile(filePath, 'utf8')).split(/\r?\n/u);
     lines.forEach((line, index) => {
-      const matches = line.match(FORBIDDEN_PATTERN);
-      if (matches) {
+      if (line.match(FORBIDDEN_PATTERN)) {
         violations.push({
           file: path.relative(rootDir, filePath).replaceAll('\\', '/'),
           line: index + 1,
@@ -73,50 +57,49 @@ async function main() {
       }
     });
   }
+  return files;
+}
 
-  const pkgPath = path.join(rootDir, 'package.json');
-  const pkgRaw = await readFile(pkgPath, 'utf8').catch(() => null);
-  if (pkgRaw !== null) {
-    const pkg = JSON.parse(pkgRaw);
-    for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
-      const deps = pkg[section];
-      if (deps && typeof deps === 'object') {
-        for (const depName of Object.keys(deps)) {
-          if (/^@moonwitness\/orm-/iu.test(depName)) {
-            violations.push({
-              file: 'package.json',
-              line: 0,
-              snippet: `${section}.${depName}`,
-            });
-          }
-        }
+async function scanPackage(rootDir, violations) {
+  const pkgRaw = await readFile(path.join(rootDir, 'package.json'), 'utf8').catch(() => null);
+  if (pkgRaw === null) return false;
+  const pkg = JSON.parse(pkgRaw);
+  for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+    const deps = pkg[section];
+    if (!deps || typeof deps !== 'object') continue;
+    for (const depName of Object.keys(deps)) {
+      if (/^@moonwitness\/orm-/iu.test(depName)) {
+        violations.push({ file: 'package.json', line: 0, snippet: `${section}.${depName}` });
       }
     }
   }
+  return true;
+}
 
-  if (violations.length > 0) {
-    console.error(
-      `[check-zero-orm-imports] FAIL: found ${violations.length} forbidden "@moonwitness/orm-*" reference(s):`,
-    );
-    for (const violation of violations) {
-      const loc = violation.line > 0 ? `${violation.file}:${violation.line}` : violation.file;
-      console.error(`  - ${loc}: ${violation.snippet}`);
-    }
-    process.exit(1);
-  }
-
-  console.log(
-    JSON.stringify(
-      {
-        ok: true,
-        scannedFiles: files.length + (pkgRaw !== null ? 1 : 0),
-        violationCount: 0,
-        message: 'Zero @moonwitness/orm-* imports detected.',
-      },
-      null,
-      2,
-    ),
+function reportViolations(violations) {
+  if (violations.length === 0) return;
+  console.error(
+    `[check-zero-orm-imports] FAIL: found ${violations.length} forbidden "@moonwitness/orm-*" reference(s):`,
   );
+  for (const violation of violations) {
+    const loc = violation.line > 0 ? `${violation.file}:${violation.line}` : violation.file;
+    console.error(`  - ${loc}: ${violation.snippet}`);
+  }
+  process.exit(1);
+}
+
+async function main() {
+  const rootDir = parseRootArg(process.argv.slice(2));
+  const violations = [];
+  const files = await scanFiles(rootDir, violations);
+  const hasPackage = await scanPackage(rootDir, violations);
+  reportViolations(violations);
+  console.log(JSON.stringify({
+    ok: true,
+    scannedFiles: files.length + (hasPackage ? 1 : 0),
+    violationCount: 0,
+    message: 'Zero @moonwitness/orm-* imports detected.',
+  }, null, 2));
 }
 
 await main();
