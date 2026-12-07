@@ -330,11 +330,17 @@ export class SandboxCommandRunner {
     }
 
     const spawnArgv = [...validatedCommand];
-    if (
+    const executable = Bun.which(spawnArgv[0]!);
+    if (executable) {
+      spawnArgv[0] = executable;
+    } else if (
       spawnArgv[0] === 'bun' &&
       path.basename(process.execPath).toLowerCase().replace(/\.exe$/u, '') === 'bun'
     ) {
       spawnArgv[0] = process.execPath;
+    } else if (process.platform === 'win32' && !path.extname(spawnArgv[0]!)) {
+      const windowsExecutable = Bun.which(`${spawnArgv[0]}.exe`) ?? Bun.which(`${spawnArgv[0]}.cmd`);
+      if (windowsExecutable) spawnArgv[0] = windowsExecutable;
     }
 
     const startedAt = Date.now();

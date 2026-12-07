@@ -269,12 +269,14 @@ export function createSandboxFetchHandler(
       }
 
       // /leases/:id and /leases/:id/renew
-      const leaseMatch = /^\/leases\/([^/]+)(\/renew)?$/u.exec(pathname);
+      const leaseMatch = /^\/leases\/([^/]+)(\/(?:renew|undo))?$/u.exec(pathname);
       if (leaseMatch) {
         const leaseId = decodeURIComponent(leaseMatch[1]!);
-        const isRenew = leaseMatch[2] === '/renew';
+        const action = leaseMatch[2];
+        const isRenew = action === '/renew';
+        const isUndo = action === '/undo';
 
-        if (!isRenew && request.method === 'GET') {
+        if (!action && request.method === 'GET') {
           const lease = app.leaseManager.getLease(leaseId);
           return jsonResponse({ ok: true, lease }, 200);
         }
@@ -293,7 +295,12 @@ export function createSandboxFetchHandler(
           return jsonResponse({ ok: true, lease }, 200);
         }
 
-        if (!isRenew && request.method === 'DELETE') {
+        if (isUndo && request.method === 'POST') {
+          const undone = await app.leaseManager.undoLease(leaseId);
+          return jsonResponse({ ok: true, ...undone }, 200);
+        }
+
+        if (!action && request.method === 'DELETE') {
           const span = app.otelExporter.startSpan('sandbox.lease.release', {
             'sandbox.lease_id': leaseId,
           });

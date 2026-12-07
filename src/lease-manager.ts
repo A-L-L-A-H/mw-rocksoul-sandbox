@@ -373,6 +373,10 @@ export class WorktreeLeaseManager {
     return this.toPublicRecord(stored);
   }
 
+  async undoLease(leaseId: string): Promise<ReleaseLeaseResult> {
+    return this.releaseLease(leaseId);
+  }
+
   async releaseLease(leaseId: string): Promise<ReleaseLeaseResult> {
     const id = validateLeaseId(leaseId);
     const stored = this.leases.get(id);
